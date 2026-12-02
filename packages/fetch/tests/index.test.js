@@ -110,6 +110,45 @@ it('returns a tuple for error requests', async () => {
     });
 });
 
+it('returns an error body labelled as JSON but holding a sentence as text', async () => {
+    expect.assertions(1);
+
+    const testPath = '/error-body-not-json';
+    const body = 'You do not have permission to delete contacts.';
+
+    app.get(testPath, (req, res) => {
+        generateResponse(req, res, {
+            body,
+            status: 403,
+            type: 'application/json',
+        });
+    });
+
+    await expect(fetchApi(`${testBaseUrl}${testPath}`)).resolves.toMatchObject({
+        ok: false,
+        result: body,
+        status: 403,
+    });
+});
+
+it('rejects a successful body labelled as JSON that is not JSON', async () => {
+    expect.assertions(1);
+
+    const testPath = '/success-body-not-json';
+
+    app.get(testPath, (req, res) => {
+        generateResponse(req, res, {
+            body: 'You do not have permission to delete contacts.',
+            status: 200,
+            type: 'application/json',
+        });
+    });
+
+    await expect(fetchApi(`${testBaseUrl}${testPath}`)).rejects.toThrow(
+        SyntaxError,
+    );
+});
+
 it('result contains the main response properties', async () => {
     expect.assertions(12);
 

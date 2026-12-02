@@ -1,5 +1,13 @@
 'use strict';
 
+const parseJsonOrText = ({ body }) => {
+    try {
+        return JSON.parse(body);
+    } catch {
+        return body;
+    }
+};
+
 const parseBody = async (response) => {
     const decoder = new TextDecoderStream('utf-8', { fatal: true });
     let body = '';
@@ -9,13 +17,20 @@ const parseBody = async (response) => {
     }
 
     if (
-        response.headers.get('Content-Type').includes('application/json') &&
-        body.length
+        !response.headers.get('Content-Type').includes('application/json') ||
+        !body.length
     ) {
-        return JSON.parse(body);
+        return body;
     }
 
-    return body;
+    // An API may label a plain-sentence error body as JSON. It is read as text
+    // so the sentence reaches the caller; a successful response that is not
+    // JSON is a broken reply and still fails.
+    if (!response.ok) {
+        return parseJsonOrText({ body });
+    }
+
+    return JSON.parse(body);
 };
 
 const parseResponse = async (response) => {
