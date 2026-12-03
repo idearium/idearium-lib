@@ -1,6 +1,6 @@
 {
     "name": "@idearium/fetch",
-    "version": "3.0.0-beta.1",
+    "version": "3.0.1-beta.1",
     "description": "A package to make fetching trivial.",
     "main": "index.js",
     "repository": "https://github.com/idearium/idearium-lib",
@@ -14,6 +14,13 @@
     },
     "dependencies": {},
     "devDependencies": {
-        "fetch-mock-jest": "1.5.1"
+        "express": "4.22.3"
+    },
+    "files": [
+        "index.js",
+        "CHANGELOG.md"
+    ],
+    "engines": {
+        "node": ">=18.0.0"
     }
 }

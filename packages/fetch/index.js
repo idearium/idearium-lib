@@ -1,29 +1,55 @@
 'use strict';
 
-const parseBody = (response) => {
-    if (
-        response.headers &&
-        response.headers.get('Content-Type') &&
-        response.headers.get('Content-Type').includes('application/json')
-    ) {
-        return response.json();
+const parseJsonOrText = ({ body }) => {
+    try {
+        return JSON.parse(body);
+    } catch {
+        return body;
     }
-
-    return response.text();
 };
 
-const parseResponse = async (response) => {
-    response.result = await parseBody(response);
+const parseBody = async ({ isJson, response }) => {
+    const decoder = new TextDecoderStream('utf-8');
+    let body = '';
+
+    for await (const chunk of response.body.pipeThrough(decoder)) {
+        body += chunk;
+    }
+
+    if (!isJson) {
+        return body;
+    }
+
+    // An API may label a plain-sentence error body as JSON. It is read as text
+    // so the sentence reaches the caller; a successful response that is not
+    // JSON is a broken reply and still fails.
+    if (!response.ok) {
+        return parseJsonOrText({ body });
+    }
+
+    return JSON.parse(body);
+};
+
+const parseResponse = async ({ response }) => {
+    const contentType = response.headers.get('Content-Type');
+    const isJson = /^application\/json/i.test(contentType);
+    const isText = /^text\//i.test(contentType);
+
+    if (!(isJson || isText) || !response.body) {
+        return response;
+    }
+
+    response.result = await parseBody({ isJson, response });
 
     return response;
 };
 
-const fetchApi = async (url, opts = {}) => {
+const fetchApi = async (url, fetchOptions = {}) => {
     const headers = {};
 
-    if (opts?.headers) {
-        Object.keys(opts.headers).forEach(
-            (key) => (headers[key.toLowerCase()] = opts.headers[key])
+    if (fetchOptions?.headers) {
+        Object.keys(fetchOptions.headers).forEach(
+            (key) => (headers[key.toLowerCase()] = fetchOptions.headers[key]),
         );
     }
 
@@ -31,9 +57,11 @@ const fetchApi = async (url, opts = {}) => {
         headers['content-type'] = 'application/json';
     }
 
-    opts.headers = headers;
+    fetchOptions.headers = headers;
 
-    return parseResponse(await fetch(url, opts));
+    const response = await fetch(url, fetchOptions);
+
+    return await parseResponse({ response });
 };
 
 module.exports = fetchApi;
