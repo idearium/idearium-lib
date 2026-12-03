@@ -1,20 +1,26 @@
 {
+    "name": "@idearium/fetch",
+    "version": "3.0.1-beta.1",
+    "description": "A package to make fetching trivial.",
+    "main": "index.js",
+    "repository": "https://github.com/idearium/idearium-lib",
     "contributors": [
         "Allan Chau <allan@idearium.io>",
         "Scott Mebberson <scott@idearium.io>"
     ],
-    "dependencies": {},
-    "description": "A package to make fetching trivial.",
-    "devDependencies": {
-        "express": "4.18.3"
-    },
     "license": "MIT",
-    "main": "index.js",
-    "name": "@idearium/fetch",
-    "repository": "https://github.com/idearium/idearium-lib",
     "scripts": {
-        "test": "yarn node --experimental-vm-modules $(yarn bin jest)",
-        "test:watch": "yarn node --experimental-vm-modules $(yarn bin jest) --watch"
+        "test": "jest"
     },
-    "version": "3.0.1-beta.1"
+    "dependencies": {},
+    "devDependencies": {
+        "express": "4.22.3"
+    },
+    "files": [
+        "index.js",
+        "CHANGELOG.md"
+    ],
+    "engines": {
+        "node": ">=18.0.0"
+    }
 }
