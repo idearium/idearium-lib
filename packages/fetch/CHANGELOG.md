@@ -6,6 +6,10 @@
 
 - Added support for parsing stream responses.
 
+### Changed
+
+- `result` is now only set for JSON and text responses, and any other response leaves its body for you to read.
+
 ### Fixed
 
 - Fixed plain-text error responses labelled as JSON being rejected instead of returned as text.

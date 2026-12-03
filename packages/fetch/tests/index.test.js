@@ -4,16 +4,21 @@ const express = require('express');
 
 const fetchApi = require('../');
 
-const testBaseUrl = 'http://localhost:8888';
 const headers = { 'content-type': 'application/json' };
 
 let app;
 let server;
+let testBaseUrl;
 
 beforeAll((done) => {
     app = express();
 
-    server = app.listen(8888, () => done());
+    server = app.listen(0, '127.0.0.1', () => {
+        const { port } = server.address();
+
+        testBaseUrl = `http://127.0.0.1:${port}`;
+        done();
+    });
 });
 
 afterEach(() => {
@@ -24,59 +29,20 @@ afterAll((done) => {
     server.close(() => done());
 });
 
-function generateResponse(req, res, { body, status = 200, type } = {}) {
-    res.status(status);
-
-    if (type) {
-        res.type(type);
-    }
-
-    if (req.query.stream !== 'true') {
-        return res.send(body);
-    }
-
-    if (body && Array.isArray(body)) {
-        res.write('[');
-        body.forEach((chunk, index) => {
-            res.write(JSON.stringify(chunk));
-            if (index < body.length - 1) {
-                res.write(',');
-            }
-        });
-        res.write(']');
-    }
-
-    if (body && !Array.isArray(body)) {
-        res.write(JSON.stringify(body));
-    }
-
-    return res.end();
-}
-
 it('is a function', () => {
     expect(typeof fetchApi).toBe('function');
 });
 
 it('returns a tuple for successful requests', async () => {
-    expect.assertions(2);
+    expect.assertions(1);
 
     const testPath = '/tuple-success';
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {
-            body: { pass: true },
-            type: 'application/json',
-        });
+        res.type('application/json').send({ pass: true });
     });
 
     await expect(fetchApi(`${testBaseUrl}${testPath}`)).resolves.toMatchObject({
-        ok: true,
-        result: { pass: true },
-        status: 200,
-    });
-    await expect(
-        fetchApi(`${testBaseUrl}${testPath}?stream=true`),
-    ).resolves.toMatchObject({
         ok: true,
         result: { pass: true },
         status: 200,
@@ -84,26 +50,15 @@ it('returns a tuple for successful requests', async () => {
 });
 
 it('returns a tuple for error requests', async () => {
-    expect.assertions(2);
+    expect.assertions(1);
 
     const testPath = '/tuple-failed';
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {
-            body: { pass: false },
-            status: 400,
-            type: 'application/json',
-        });
+        res.status(400).type('application/json').send({ pass: false });
     });
 
     await expect(fetchApi(`${testBaseUrl}${testPath}`)).resolves.toMatchObject({
-        ok: false,
-        result: { pass: false },
-        status: 400,
-    });
-    await expect(
-        fetchApi(`${testBaseUrl}${testPath}?stream=true`),
-    ).resolves.toMatchObject({
         ok: false,
         result: { pass: false },
         status: 400,
@@ -117,16 +72,32 @@ it('returns an error body labelled as JSON but holding a sentence as text', asyn
     const body = 'You do not have permission to delete contacts.';
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {
-            body,
-            status: 403,
-            type: 'application/json',
-        });
+        res.status(403).type('application/json').send(body);
     });
 
     await expect(fetchApi(`${testBaseUrl}${testPath}`)).resolves.toMatchObject({
         ok: false,
         result: body,
+        status: 403,
+    });
+});
+
+it('returns an error body holding bytes that are not UTF-8 as text', async () => {
+    expect.assertions(1);
+
+    const testPath = '/error-body-not-utf8';
+
+    app.get(testPath, (req, res) => {
+        res.status(403)
+            .type('application/json')
+            .send(
+                Buffer.from([0x64, 0x65, 0x6e, 0x69, 0x65, 0x64, 0x2e, 0xe9]),
+            );
+    });
+
+    await expect(fetchApi(`${testBaseUrl}${testPath}`)).resolves.toMatchObject({
+        ok: false,
+        result: 'denied.\ufffd',
         status: 403,
     });
 });
@@ -137,11 +108,23 @@ it('rejects a successful body labelled as JSON that is not JSON', async () => {
     const testPath = '/success-body-not-json';
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {
-            body: 'You do not have permission to delete contacts.',
-            status: 200,
-            type: 'application/json',
-        });
+        res.type('application/json').send(
+            'You do not have permission to delete contacts.',
+        );
+    });
+
+    await expect(fetchApi(`${testBaseUrl}${testPath}`)).rejects.toThrow(
+        SyntaxError,
+    );
+});
+
+it('rejects a successful response labelled as JSON with an empty body', async () => {
+    expect.assertions(1);
+
+    const testPath = '/success-body-empty';
+
+    app.get(testPath, (req, res) => {
+        res.type('application/json').send('');
     });
 
     await expect(fetchApi(`${testBaseUrl}${testPath}`)).rejects.toThrow(
@@ -150,12 +133,12 @@ it('rejects a successful body labelled as JSON that is not JSON', async () => {
 });
 
 it('result contains the main response properties', async () => {
-    expect.assertions(12);
+    expect.assertions(6);
 
     const testPath = '/main-response-properties';
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, { type: 'application/json' });
+        res.type('application/json').send({});
     });
 
     const response = await fetchApi(`${testBaseUrl}${testPath}`);
@@ -167,29 +150,45 @@ it('result contains the main response properties', async () => {
     expect(response).toHaveProperty('status');
     expect(response).toHaveProperty('statusText');
     expect(response).toHaveProperty('url');
+});
 
-    const streamResponse = await fetchApi(
-        `${testBaseUrl}${testPath}?stream=true`,
+it('can handle multiple chunks', async () => {
+    expect.assertions(1);
+
+    const encoder = new TextEncoder();
+    const chunks = [
+        encoder.encode('[{"pass":true},{"note":"caf'),
+        new Uint8Array([0xc3]),
+        new Uint8Array([0xa9]),
+        encoder.encode('"}]'),
+    ];
+    const stream = new ReadableStream({
+        start(controller) {
+            chunks.forEach((chunk) => controller.enqueue(chunk));
+            controller.close();
+        },
+    });
+
+    jest.spyOn(global, 'fetch').mockResolvedValue(
+        new Response(stream, {
+            headers: { 'content-type': 'application/json' },
+        }),
     );
 
-    // https://developer.mozilla.org/en-US/docs/Web/API/Response#properties
-    expect(streamResponse).toHaveProperty('headers');
-    expect(streamResponse).toHaveProperty('ok');
-    expect(streamResponse).toHaveProperty('redirected');
-    expect(streamResponse).toHaveProperty('status');
-    expect(streamResponse).toHaveProperty('statusText');
-    expect(streamResponse).toHaveProperty('url');
+    await expect(fetchApi(`${testBaseUrl}/chunks`)).resolves.toMatchObject({
+        result: [{ pass: true }, { note: 'caf\u00e9' }],
+    });
 });
 
 it('automatically sets the content-type header', async () => {
-    expect.assertions(2);
+    expect.assertions(1);
 
     const fetchSpy = jest.spyOn(global, 'fetch');
     const testPath = '/automatic-content-type-header';
     const testUrl = `${testBaseUrl}${testPath}`;
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {});
+        res.end();
     });
 
     await fetchApi(testUrl);
@@ -197,25 +196,17 @@ it('automatically sets the content-type header', async () => {
     expect(fetchSpy).toHaveBeenCalledWith(testUrl, {
         headers,
     });
-
-    jest.restoreAllMocks();
-
-    await fetchApi(`${testUrl}?stream=true`);
-
-    expect(fetchSpy).toHaveBeenCalledWith(testUrl, {
-        headers,
-    });
 });
 
 it('allows POST requests', async () => {
-    expect.assertions(2);
+    expect.assertions(1);
 
     const fetchSpy = jest.spyOn(global, 'fetch');
     const testPath = '/post-requests';
     const testUrl = `${testBaseUrl}${testPath}`;
 
     app.post(testPath, (req, res) => {
-        generateResponse(req, res, {});
+        res.end();
     });
 
     await fetchApi(testUrl, { method: 'POST' });
@@ -224,19 +215,10 @@ it('allows POST requests', async () => {
         headers,
         method: 'POST',
     });
-
-    jest.restoreAllMocks();
-
-    await fetchApi(`${testUrl}?stream=true`, { method: 'POST' });
-
-    expect(fetchSpy).toHaveBeenCalledWith(testUrl, {
-        headers,
-        method: 'POST',
-    });
 });
 
 it('allows fetch parameters', async () => {
-    expect.assertions(2);
+    expect.assertions(1);
 
     const fetchSpy = jest.spyOn(global, 'fetch');
     const testPath = '/fetch-parameters';
@@ -244,7 +226,7 @@ it('allows fetch parameters', async () => {
     const credentials = 'same-origin';
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {});
+        res.end();
     });
 
     await fetchApi(testUrl, { credentials });
@@ -253,19 +235,10 @@ it('allows fetch parameters', async () => {
         credentials,
         headers,
     });
-
-    jest.restoreAllMocks();
-
-    await fetchApi(`${testUrl}?stream=true`, { credentials });
-
-    expect(fetchSpy).toHaveBeenCalledWith(testUrl, {
-        credentials,
-        headers,
-    });
 });
 
 it('allows multiple fetch parameters', async () => {
-    expect.assertions(2);
+    expect.assertions(1);
 
     const fetchSpy = jest.spyOn(global, 'fetch');
     const testPath = '/multiple-fetch-parameters';
@@ -279,98 +252,49 @@ it('allows multiple fetch parameters', async () => {
     };
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {});
+        res.end();
     });
 
     await fetchApi(testUrl, { cache, credentials });
 
     expect(fetchSpy).toHaveBeenCalledWith(testUrl, opts);
-
-    jest.restoreAllMocks();
-
-    await fetchApi(`${testUrl}?stream=true`, { cache, credentials });
-
-    expect(fetchSpy).toHaveBeenCalledWith(testUrl, opts);
 });
 
 it('does not fail if no content header is returned', async () => {
-    expect.assertions(2);
+    expect.assertions(1);
 
     const testPath = '/no-content-header';
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, { status: 400 });
+        res.status(400).end();
     });
 
     await expect(fetchApi(`${testBaseUrl}${testPath}`)).resolves.toMatchObject({
         ok: false,
         status: 400,
     });
-
-    await expect(
-        fetchApi(`${testBaseUrl}${testPath}?stream=true`),
-    ).resolves.toMatchObject({
-        ok: false,
-        status: 400,
-    });
 });
 
 it('does not duplicate the content type header', async () => {
-    expect.assertions(4);
+    expect.assertions(2);
 
     const fetchSpy = jest.spyOn(global, 'fetch');
-    const testPath = '/no-duplicate-content-header';
+    const testPath = '/no-duplicate-content-type-header';
     const testUrl = `${testBaseUrl}${testPath}`;
 
     app.get(testPath, (req, res) => {
-        generateResponse(req, res, {});
+        res.end();
     });
 
     await fetchApi(testUrl, {
         headers: { 'Content-Type': 'application/json' },
     });
 
-    await expect(fetchSpy).toHaveBeenCalledWith(testUrl, {
+    expect(fetchSpy).toHaveBeenCalledWith(testUrl, {
         headers: { 'content-type': 'application/json' },
     });
-
-    await expect(fetchSpy).not.toHaveBeenCalledWith(testUrl, {
+    expect(fetchSpy).not.toHaveBeenCalledWith(testUrl, {
         headers: { 'Content-Type': 'application/json' },
-    });
-
-    jest.restoreAllMocks();
-
-    await fetchApi(`${testUrl}?stream=true`, {
-        headers: { 'Content-Type': 'application/json' },
-    });
-
-    await expect(fetchSpy).toHaveBeenCalledWith(testUrl, {
-        headers: { 'content-type': 'application/json' },
-    });
-
-    await expect(fetchSpy).not.toHaveBeenCalledWith(testUrl, {
-        headers: { 'Content-Type': 'application/json' },
-    });
-});
-
-it('can handle multiple chunks', async () => {
-    expect.assertions(1);
-
-    const testPath = '/multiple-chunks';
-
-    app.get(testPath, (req, res) => {
-        generateResponse(req, res, {
-            body: [{ pass1: true }, { pass2: false }, { pass3: true }],
-            type: 'application/json',
-        });
-    });
-
-    await expect(
-        fetchApi(`${testBaseUrl}${testPath}?stream=true`),
-    ).resolves.toMatchObject({
-        ok: true,
-        result: [{ pass1: true }, { pass2: false }, { pass3: true }],
-        status: 200,
     });
 });
 
@@ -381,21 +305,16 @@ it('only parses supported content-types', async () => {
     const testPathJson = '/supported-content-types-json';
 
     app.get(testPathTest, (req, res) => {
-        generateResponse(req, res, {
-            body: { pass: true },
-            type: 'application/test',
-        });
+        res.type('application/test').send({ pass: true });
     });
     app.get(testPathJson, (req, res) => {
-        generateResponse(req, res, {
-            body: { pass: true },
-            type: 'application/json',
-        });
+        res.type('application/json').send({ pass: true });
     });
 
-    await expect(
-        fetchApi(`${testBaseUrl}${testPathTest}`),
-    ).resolves.not.toHaveProperty('result');
+    const response = await fetchApi(`${testBaseUrl}${testPathTest}`);
+
+    expect(response).not.toHaveProperty('result');
+    await response.body.cancel();
 
     await expect(
         fetchApi(`${testBaseUrl}${testPathJson}`),

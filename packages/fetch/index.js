@@ -8,18 +8,15 @@ const parseJsonOrText = ({ body }) => {
     }
 };
 
-const parseBody = async (response) => {
-    const decoder = new TextDecoderStream('utf-8', { fatal: true });
+const parseBody = async ({ isJson, response }) => {
+    const decoder = new TextDecoderStream('utf-8');
     let body = '';
 
     for await (const chunk of response.body.pipeThrough(decoder)) {
         body += chunk;
     }
 
-    if (
-        !response.headers.get('Content-Type').includes('application/json') ||
-        !body.length
-    ) {
+    if (!isJson) {
         return body;
     }
 
@@ -33,17 +30,16 @@ const parseBody = async (response) => {
     return JSON.parse(body);
 };
 
-const parseResponse = async (response) => {
-    if (
-        response.headers &&
-        response.headers.get('Content-Type') &&
-        /^(application\/json|text\/)/i.test(
-            response.headers.get('Content-Type'),
-        ) &&
-        response.body
-    ) {
-        response.result = await parseBody(response);
+const parseResponse = async ({ response }) => {
+    const contentType = response.headers.get('Content-Type');
+    const isJson = /^application\/json/i.test(contentType);
+    const isText = /^text\//i.test(contentType);
+
+    if (!(isJson || isText) || !response.body) {
+        return response;
     }
+
+    response.result = await parseBody({ isJson, response });
 
     return response;
 };
@@ -65,7 +61,7 @@ const fetchApi = async (url, fetchOptions = {}) => {
 
     const response = await fetch(url, fetchOptions);
 
-    return await parseResponse(response);
+    return await parseResponse({ response });
 };
 
 module.exports = fetchApi;
